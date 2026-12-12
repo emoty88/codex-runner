@@ -1,0 +1,35 @@
+services:
+  runner:
+    build: .
+    init: true
+    restart: unless-stopped
+    environment:
+      RUNNER_TOKEN_SHA256: ${RUNNER_TOKEN_SHA256:?Generate a runner token first}
+      RUNNER_ENABLE_CODEX: ${RUNNER_ENABLE_CODEX:-false}
+      RUNNER_ALLOWED_MCP_SERVERS: ${RUNNER_ALLOWED_MCP_SERVERS:-[]}
+      RUNNER_MCP_ENV_VARS: ${RUNNER_MCP_ENV_VARS:-}
+      RUNNER_PUBLIC_URL: ${RUNNER_PUBLIC_URL:-}
+      RUNNER_OWNER_EMAIL: ${RUNNER_OWNER_EMAIL:-}
+      RUNNER_GOOGLE_CLIENT_ID: ${RUNNER_GOOGLE_CLIENT_ID:-}
+      RUNNER_GOOGLE_CLIENT_SECRET: ${RUNNER_GOOGLE_CLIENT_SECRET:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    ports:
+      - "127.0.0.1:${RUNNER_PORT:-3000}:3000"
+    volumes:
+      - runner-data:/data
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/healthz', timeout=2)"
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
+volumes:
+  runner-data:

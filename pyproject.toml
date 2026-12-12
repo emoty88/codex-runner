@@ -1,0 +1,22 @@
+[project]
+name = "codex-runner"
+version = "0.1.0"
+description = "Self-hosted scheduler and REST API for Codex tasks"
+requires-python = ">=3.12"
+dependencies = [
+    "apscheduler>=3.11,<4",
+    "fastapi>=0.115,<1",
+    "google-auth>=2.40,<3",
+    "httpx>=0.28,<1",
+    "mcp>=1.26,<2",
+    "pydantic-settings>=2.8,<3",
+    "requests>=2.32,<3",
+    "uvicorn>=0.34,<1",
+]
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "ruff>=0.11,<1"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
