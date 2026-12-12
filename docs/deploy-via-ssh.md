@@ -89,3 +89,15 @@ docker run -d --name codex-runner --init --restart unless-stopped \
 ```
 
 Copy the token and connect using the same instructions above.
+
+## Enable live Codex execution
+
+Set `RUNNER_ENABLE_CODEX=true` and select `"provider":"codex"` on a project. The Docker image includes the Codex CLI. A local install uses `codex` on the path, or the executable set by `RUNNER_CODEX_BIN`.
+
+- For API key access, supply `OPENAI_API_KEY` securely to the service.
+- For an eligible ChatGPT subscription, use the official `codex login` flow with the service account and the same `CODEX_HOME` the runner uses. In Compose, after starting the service, use `docker compose exec runner sh -c 'CODEX_HOME=/data/codex codex login --device-auth'`. Availability depends on your account and organization settings.
+- The runner uses `RUNNER_CODEX_HOME` or `<data directory>/codex`. Projects run in `<data directory>/workspaces/<project ID>`. Place `AGENTS.md` in that workspace for Codex’s native instruction discovery. REST-managed project instructions and requested skills are included in the execution prompt. A project skill with the same name takes precedence over a shared skill.
+
+For MCP, configure trusted servers in the runner’s Codex `config.toml`, set `RUNNER_ALLOWED_MCP_SERVERS` to a JSON array of approved names, and select the names in a project’s `mcp_servers`. Use the server’s native environment-based credential references and configure `RUNNER_MCP_ENV_VARS`, for example `{"reports":["MCP_REPORTS_TOKEN"]}`. The service forwards these variables only to executions selecting the named server. For Compose, pass the mapping and operator-provisioned credentials through your deployment’s environment configuration.
+
+Codex runs with workspace-write sandboxing, approval set to never, shell environment inheritance disabled, and shell network access disabled. Use one instance per trust boundary. Workspaces organize files for a trusted operator, and selected MCP tools may have external side effects. Keep provider credentials scoped to the work the instance should perform. If your host cannot start the Codex sandbox inside Docker, use the native Linux service path on a compatible host. Validate live Codex and your MCP integrations before relying on unattended runs.
