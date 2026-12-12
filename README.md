@@ -24,19 +24,33 @@ REST uses `/v1` and MCP uses `/mcp`. Both accept the same `Authorization: Bearer
 
 ## Run tasks
 
-Try the `simulated` provider without credentials. For live runs, add `RUNNER_ENABLE_CODEX=true` to the server’s `.env`, then choose one authentication method.
+Try the `simulated` provider without credentials. For live tasks, set
+`RUNNER_ENABLE_CODEX=true`, leave `OPENAI_API_KEY` empty, and mount persistent
+storage at `/data`. Use **browser-based ChatGPT subscription sign-in**, including
+on remote, headless, Docker, and Coolify deployments.
 
-**OpenAI API key.** Add `OPENAI_API_KEY=your-api-key` to the same private `.env` file and run `docker compose up -d` to apply it.
-
-**ChatGPT subscription.** Run `docker compose up -d`, then start device sign-in on the server:
+From your computer, run:
 
 ```sh
-docker compose exec runner sh -c 'CODEX_HOME="$RUNNER_CODEX_HOME" codex login --device-auth'
+python3 scripts/codex-browser-login.py user@server CONTAINER
 ```
 
-Open the URL shown in your browser and enter the displayed code. This requires an eligible subscription and device sign-in enabled for your account. Sign-in persists in the runner’s data volume.
+Open the official OpenAI URL printed by Codex, select your ChatGPT account, and
+approve access. The helper runs `codex login` in the container, forwards the
+localhost callback over SSH, and checks `codex login status` when it finishes.
+[Browser login, API keys, and device-code sign-in](docs/deploy-via-ssh.md#enable-live-codex-execution)
 
-Set the project’s `provider` to `codex` and try a manual run before scheduling it. [Detailed setup](docs/deploy-via-ssh.md#enable-live-codex-execution)
+[Deploy with Coolify](docs/deploy-via-ssh.md#coolify)
+
+## AI Agent Installation Instructions
+
+Follow the [installation guide](docs/deploy-via-ssh.md) and [AGENTS.md](AGENTS.md).
+Deploy and verify the service where authorized. Prefer browser sign-in, start
+the callback helper on the computer running the user's browser, and open the
+official authorization URL for the user. Let the user select the account and
+approve access, then monitor sign-in and verify the result. Preserve the
+persistent volume and existing credentials on upgrades. Wait for the user's
+instruction before running live tasks or creating schedules.
 
 ## Develop
 

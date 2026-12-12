@@ -90,45 +90,105 @@ docker run -d --name codex-runner --init --restart unless-stopped \
 
 Copy the token and connect using the same instructions above.
 
+## Coolify
+
+1. Add a Docker Compose application from this GitHub repository. Select
+   `main` and `compose.yaml`.
+2. Set `RUNNER_TOKEN_SHA256` in the application's environment. Generate a
+   management token with `python3 codex_runner/operator_token.py --save` on
+   your computer and enter the printed hash. Keep the original token private.
+   For subscription execution, set `RUNNER_ENABLE_CODEX=true` and leave
+   `OPENAI_API_KEY` empty. Preserve the Compose volume mounted at `/data`.
+3. In Coolify, configure a domain for the `runner` service and route HTTPS
+   through Traefik to container port `3000`. Keep the Compose host mapping on
+   loopback. If that port is in use on the host, set `RUNNER_PORT` to another
+   free host port. Keep callback port `1455` out of all published ports and routes.
+4. Deploy the application. The Docker container name may change on each
+   deployment. Read it in Coolify's deployment view or find it on the server:
+
+   ```sh
+   ssh user@server 'docker ps --filter label=com.docker.compose.service=runner --format "{{.Names}}"'
+   ```
+
+   If several containers match, identify the one for the intended app in
+   Coolify. Use SSH for container commands that Coolify MCP cannot execute.
+5. Complete [browser sign-in](#browser-sign-in-recommended) with that container
+   name. Verify [health, REST, MCP, and subscription status](#verify-the-deployment).
+
+The browser and SSH workflow was verified on a production Coolify deployment.
+
 ## Enable live Codex execution
 
-Add `RUNNER_ENABLE_CODEX=true` to the server's existing private `.env` file.
-Choose one of these sign-in methods.
+Set `RUNNER_ENABLE_CODEX=true` and retain a persistent volume mounted at `/data`.
+For Compose, apply configuration changes with `docker compose up -d`. For
+Coolify, redeploy with the same volume. For standalone Docker, recreate the
+container with the same volume and `--env-file .env`.
+
+### Browser sign-in (recommended)
+
+Use a ChatGPT account with Codex access and leave `OPENAI_API_KEY` empty. Run
+the helper from the computer where you will open the browser. It needs Python 3
+and SSH access to the server with permission to use Docker. For a Compose
+installation, obtain the container ID with `docker compose ps -q runner` on
+the server. For standalone Docker, use the container's name or ID.
+
+```sh
+python3 scripts/codex-browser-login.py user@server CONTAINER
+```
+
+The helper sets `CODEX_HOME` to the container's `RUNNER_CODEX_HOME`, defaulting
+to `/data/codex`, then runs the standard `codex login`. Open the official
+OpenAI authorization URL printed by Codex in your local browser, select the
+ChatGPT subscription account, and approve. Keep the helper running until it
+confirms sign-in. Press Ctrl+C to cancel. The helper checks for existing
+credentials before starting login.
+
+The callback listens on container loopback port `1455`. Forwarding to the
+Docker host's loopback reaches a different network namespace. The helper binds
+your computer's `127.0.0.1:1455` and forwards each connection over SSH to
+`docker exec -i`, where Python connects to the container's `127.0.0.1:1455`.
+It removes the local listener and stops forwarding when login finishes or is
+canceled. If port `1455` is busy, close the previous login session and retry.
+
+Use the runner's persistent volume for credentials. Keep authentication files
+and tokens out of logs and Git. Start a fresh sign-in in the container and
+retain the desktop authentication cache on the desktop.
+[Official Codex authentication documentation](https://learn.chatgpt.com/docs/auth)
+
+### Device-code sign-in
+
+`codex login --device-auth` is an optional alternative. If ChatGPT reports
+that device-code sign-in must be enabled in **Settings → Security**, use the
+standard browser flow. Browser sign-in works with device-code sign-in disabled.
+Run either command with the same `CODEX_HOME` used by the runner.
 
 ### OpenAI API key
 
-Add `OPENAI_API_KEY=your-api-key` to that file. Use an API key from an OpenAI
-Platform project with API billing enabled. Apply the change with
-`docker compose up -d`. For standalone Docker, recreate the container with the
-same volume and `--env-file .env` to apply the new settings.
+Use an OpenAI Platform API key with API billing enabled. Set `OPENAI_API_KEY`
+in the server's private `.env` or in the deployment's secret settings and
+apply the change. The runner supplies the key to live Codex executions.
 
-### ChatGPT subscription
+### Verify the deployment
 
-Use a ChatGPT account with Codex access. Leave `OPENAI_API_KEY` unset when using
-subscription sign-in. Run `docker compose up -d` and then:
+Check the container's live execution setting and confirm subscription sign-in:
 
 ```sh
-docker compose exec runner sh -c 'CODEX_HOME="$RUNNER_CODEX_HOME" codex login --device-auth'
+docker exec CONTAINER sh -c 'test "$RUNNER_ENABLE_CODEX" = true &&
+  test -z "$OPENAI_API_KEY" &&
+  CODEX_HOME="${RUNNER_CODEX_HOME:-/data/codex}" codex login status'
 ```
 
-Open the URL and enter the code in your browser. If device sign-in is disabled,
-enable it under **ChatGPT Settings → Security** if your account or workspace
-allows it. To check sign-in:
+Expect a healthy `GET /healthz`, a successful bearer-authenticated
+`GET /v1/projects`, and a successful authenticated MCP `tools/list` request
+at `/mcp` after MCP initialization. Use the SSH tunnel or HTTPS URL from your
+installation. These checks do not run a model or create schedules. When the
+operator requests a live test, select the `codex` provider on a project and
+verify one manual execution.
 
-```sh
-docker compose exec runner sh -c 'CODEX_HOME="$RUNNER_CODEX_HOME" codex login status'
-```
-
-For standalone Docker, use `docker exec -it codex-runner` instead of
-`docker compose exec runner` in those commands. Sign-in state persists in the
-`/data` volume.
-
-After either method, set the project's `provider` to `codex` and verify a manual
-execution before using a schedule. Projects run in
-`<data directory>/workspaces/<project ID>`. Put `AGENTS.md` there for Codex's
-native instruction discovery. The runner also includes REST-managed project
-instructions and selected skills in the prompt.
-
-For MCP, configure trusted servers in the runner’s Codex `config.toml`, set `RUNNER_ALLOWED_MCP_SERVERS` to a JSON array of approved names, and select the names in a project’s `mcp_servers`. Use the server’s native environment-based credential references and configure `RUNNER_MCP_ENV_VARS`, for example `{"reports":["MCP_REPORTS_TOKEN"]}`. The service forwards these variables only to executions selecting the named server. For Compose, pass the mapping and operator-provisioned credentials through your deployment’s environment configuration.
-
-Codex runs with workspace-write sandboxing, approval set to never, shell environment inheritance disabled, and shell network access disabled. Use one instance per trust boundary. Workspaces organize files for a trusted operator, and selected MCP tools may have external side effects. Keep provider credentials scoped to the work the instance should perform. If your host cannot start the Codex sandbox inside Docker, use the native Linux service path on a compatible host. Validate live Codex and your MCP integrations before relying on unattended runs.
+Projects run under `/data/workspaces/<project ID>`. Put `AGENTS.md` there for
+Codex's native instruction discovery. The runner includes project instructions
+and selected skills in the prompt. Configure trusted external MCP servers in
+the runner's Codex `config.toml`, allow them in `RUNNER_ALLOWED_MCP_SERVERS`,
+and select them in the project's `mcp_servers`. Use `RUNNER_MCP_ENV_VARS` for
+explicit credential forwarding. Live jobs require a host that supports the
+Codex sandbox.
