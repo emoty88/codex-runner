@@ -113,6 +113,12 @@ def test_mcp_and_api_oauth_flow_and_revocation(tmp_path, monkeypatch):
     with TestClient(make_app(tmp_path), base_url=BASE, follow_redirects=False) as client:
         mcp_headers = {"Accept": "application/json, text/event-stream"}
         assert client.post("/mcp", headers=mcp_headers, json={}).status_code == 401
+        operator_tools = client.post(
+            "/mcp",
+            headers=mcp_headers | HEADERS,
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        )
+        assert operator_tools.status_code == 200, operator_tools.text
         assert (
             client.get("/.well-known/oauth-protected-resource/mcp").json()["resource"]
             == BASE + "/mcp"

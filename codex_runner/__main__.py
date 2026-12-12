@@ -1,8 +1,6 @@
 import argparse
-import hashlib
-import secrets
 
-import uvicorn
+from .operator_token import add_token_arguments, run_token_command
 
 
 def main():
@@ -11,13 +9,14 @@ def main():
     serve = commands.add_parser("serve", help="Start the API and scheduler")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=3000)
-    commands.add_parser("token", help="Generate an API bearer token and its SHA-256 hash")
+    token_command = commands.add_parser("token", help="Generate a REST API and MCP bearer token")
+    add_token_arguments(token_command)
     args = parser.parse_args()
     if args.command == "token":
-        token = secrets.token_urlsafe(32)
-        print(f"Bearer token: {token}")
-        print(f"RUNNER_TOKEN_SHA256={hashlib.sha256(token.encode()).hexdigest()}")
+        run_token_command(token_command, args)
     else:
+        import uvicorn
+
         uvicorn.run(
             "codex_runner.api:create_app",
             factory=True,

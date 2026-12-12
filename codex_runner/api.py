@@ -1,7 +1,5 @@
 import asyncio
 import fcntl
-import hashlib
-import hmac
 import os
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Annotated
@@ -16,10 +14,12 @@ from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, Re
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import AnyHttpUrl
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from .execution import Runner
 from .models import Configuration, ExecutionOptions, Project, Settings, Skill, Slug, Task
 from .oauth import RunnerOAuth
+from .operator_token import operator_token_matches
 from .skills import Skills
 from .store import Conflict, Missing, Store
 from .web_auth import mount_login
@@ -34,8 +34,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     runner = Runner(settings, store, skills)
 
     oauth = RunnerOAuth(settings, store) if settings.public_url else None
-    mcp = None
-    if oauth is not None:
+    if oauth is None:
+        mcp = FastMCP(
+            "Codex Runner",
+            instructions="Manage the owner's projects, tasks, and executions.",
+            streamable_http_path="/mcp",
+            stateless_http=True,
+            json_response=True,
+            transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+        )
+    else:
         mcp = FastMCP(
             "Codex Runner",
             instructions="Manage the owner's projects, tasks, and executions.",
@@ -52,6 +60,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ),
                 revocation_options=RevocationOptions(enabled=True),
             ),
+            streamable_http_path="/mcp",
             stateless_http=True,
             json_response=True,
             transport_security=TransportSecuritySettings(
@@ -73,7 +82,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             async with AsyncExitStack() as stack:
                 if oauth is not None:
                     oauth.initialize()
-                    await stack.enter_async_context(mcp.session_manager.run())
+                await stack.enter_async_context(mcp.session_manager.run())
                 worker = asyncio.create_task(runner.loop())
                 app.state.worker = worker
                 try:
@@ -94,10 +103,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     bearer = HTTPBearer(auto_error=False)
 
     def is_operator(credentials):
-        if credentials is None:
-            return False
-        digest = hashlib.sha256(credentials.credentials.encode()).hexdigest()
-        return hmac.compare_digest(digest, settings.token_sha256)
+        return credentials is not None and operator_token_matches(
+            credentials.credentials, settings.token_sha256
+        )
 
     async def authenticate(
         credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
@@ -288,7 +296,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return Response(status_code=204)
 
     app.include_router(api)
-    if mcp is not None:
+    if oauth is not None:
         mount_login(app, oauth)
         app.router.routes.extend(
             create_protected_resource_routes(
@@ -298,35 +306,50 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         )
 
-        mcp.tool(description="List all projects.")(list_projects)
-        mcp.tool(description="Create a project.")(create_project)
-        mcp.tool(description="Replace a project definition to update or pause it.")(update_project)
-        mcp.tool(description="List saved tasks, optionally for one project.")(list_tasks)
-        mcp.tool(description="Create a task with an optional schedule.")(create_task)
-        mcp.tool(description="Replace a saved task definition.")(update_task)
-        mcp.tool(description="Get the state and output of an execution.")(get_execution)
-        mcp.tool(description="Request cancellation of an execution.")(cancel_execution)
+    async def authenticate_mcp(request: Request, call_next):
+        # The shared-token client authenticates with an explicit header.
+        if request.headers.get("origin") is not None:
+            return JSONResponse({"detail": "Browser origins are unsupported"}, status_code=403)
+        if not is_operator(await bearer(request)):
+            return JSONResponse(
+                {"detail": "Valid bearer token required"},
+                status_code=401,
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        return await call_next(request)
 
-        @mcp.tool()
-        async def run_saved_task(task_id: UUID) -> dict[str, str]:
-            """Queue a saved task and return its execution ID."""
-            execution_id = store.enqueue(task_id=str(task_id))
-            runner.wakeup.set()
-            return {"id": execution_id}
+    mcp.tool(description="List all projects.")(list_projects)
+    mcp.tool(description="Create a project.")(create_project)
+    mcp.tool(description="Replace a project definition to update or pause it.")(update_project)
+    mcp.tool(description="List saved tasks, optionally for one project.")(list_tasks)
+    mcp.tool(description="Create a task with an optional schedule.")(create_task)
+    mcp.tool(description="Replace a saved task definition.")(update_task)
+    mcp.tool(description="Get the state and output of an execution.")(get_execution)
+    mcp.tool(description="Request cancellation of an execution.")(cancel_execution)
 
-        @mcp.tool()
-        async def execute_prompt(project_id: UUID, options: ExecutionOptions) -> dict[str, str]:
-            """Queue an ad-hoc prompt and return its execution ID."""
-            execution_id = store.enqueue(project_id=str(project_id), options=options)
-            runner.wakeup.set()
-            return {"id": execution_id}
+    @mcp.tool()
+    async def run_saved_task(task_id: UUID) -> dict[str, str]:
+        """Queue a saved task and return its execution ID."""
+        execution_id = store.enqueue(task_id=str(task_id))
+        runner.wakeup.set()
+        return {"id": execution_id}
 
-        @mcp.tool()
-        def execution_history(project_id: UUID | None = None, limit: int = 20, offset: int = 0):
-            """List recent executions and their results."""
-            if not 1 <= limit <= 200 or offset < 0:
-                raise ValueError("limit must be 1–200 and offset must be nonnegative")
-            return store.executions(str(project_id) if project_id else None, limit, offset)
+    @mcp.tool()
+    async def execute_prompt(project_id: UUID, options: ExecutionOptions) -> dict[str, str]:
+        """Queue an ad-hoc prompt and return its execution ID."""
+        execution_id = store.enqueue(project_id=str(project_id), options=options)
+        runner.wakeup.set()
+        return {"id": execution_id}
 
-        app.mount("/", mcp.streamable_http_app())
+    @mcp.tool()
+    def execution_history(project_id: UUID | None = None, limit: int = 20, offset: int = 0):
+        """List recent executions and their results."""
+        if not 1 <= limit <= 200 or offset < 0:
+            raise ValueError("limit must be 1–200 and offset must be nonnegative")
+        return store.executions(str(project_id) if project_id else None, limit, offset)
+
+    mcp_app = mcp.streamable_http_app()
+    if oauth is None:
+        mcp_app.add_middleware(BaseHTTPMiddleware, dispatch=authenticate_mcp)
+    app.mount("/", mcp_app)
     return app

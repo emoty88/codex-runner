@@ -1,12 +1,11 @@
 # Codex Runner repository instructions
 
-When the user asks you to install, deploy, or upgrade Codex Runner on a server,
-follow [Deploy via SSH](docs/deploy-via-ssh.md). Read it before changing the
-server. It covers the information to collect, Google owner setup, and how to
-verify the deployment.
+When asked to deploy or upgrade Codex Runner, follow [Deploy via SSH](docs/deploy-via-ssh.md).
+Use one bearer token for both MCP and REST by default. Generate it on the user's
+computer with `python3 codex_runner/operator_token.py --save`. Configure only the hash
+on the server. Keep the raw token out of chat, tool output, Git, and logs. For
+upgrades, preserve the existing local token and server configuration.
 
-For Google sign-in, ask the user which Gmail or Google Workspace email should
-own the installation, unless they already supplied it. Explain that the address
-is used to authorize the instance owner through Google for remote MCP and REST
-API access. Ask the user to enter credentials through their secret store or a
-private session on the target server.
+Use an SSH tunnel for private access or configure HTTPS for the requested public
+domain. Ask for the Google owner email and explain its use only if the user
+specifically requests Google sign-in. [Google OAuth](docs/google-oauth.md)

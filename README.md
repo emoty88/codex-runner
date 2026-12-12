@@ -8,10 +8,12 @@ Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 
 ```sh
 uv sync --locked
-uv run python -m codex_runner token
+python3 codex_runner/operator_token.py --save
 ```
 
-Keep the generated bearer token in your client. Set the generated `RUNNER_TOKEN_SHA256` value in the server environment, then run:
+The command writes the token to `~/codex/codex_runner_token` with mode `0600`
+and prints the hash assignment. Set `RUNNER_TOKEN_SHA256` in the server
+environment, then run:
 
 ```sh
 uv run python -m codex_runner serve
@@ -21,7 +23,11 @@ The service listens on `127.0.0.1:3000`. For remote management, use an SSH tunne
 
 ## Try a run
 
-Set `RUNNER_TOKEN` in your client shell to the generated bearer token.
+Load the token in your client shell.
+
+```sh
+export RUNNER_TOKEN="$(cat ~/codex/codex_runner_token)"
+```
 
 ```sh
 curl -sS http://127.0.0.1:3000/v1/projects \
@@ -64,61 +70,31 @@ A task accepts a Markdown `prompt`, `project_id`, `name`, and optional `timeout_
 
 ## Docker and Coolify
 
-For deployment through your local Copilot or another coding assistant, open this
-repository and say “Deploy Codex Runner via SSH to `user@server` and enable Google
-sign-in.” The repository includes Copilot and agent instructions that point to
-the SSH runbook. The assistant should ask for your owner email and explain how
-Google sign-in uses it. [Deploy via SSH](docs/deploy-via-ssh.md)
+Open the repo in Copilot and say “Deploy Codex Runner via SSH to
+`user@server`.” The runbook covers one shared token, manual installation, and
+connecting over SSH or HTTPS. [Deploy via SSH](docs/deploy-via-ssh.md)
 
 Put the generated hash in a private Compose `.env` file as `RUNNER_TOKEN_SHA256`, then run `docker compose up --build -d`. The published port is bound to loopback. For Coolify, use the Dockerfile or Compose build, set the same variables in the dashboard, and route HTTPS to container port 3000. Mount a persistent volume at `/data`, writable by UID 10001. Use one replica for each data directory.
 
 The persistent volume contains the SQLite database, project workspaces, skills, and Codex authentication state. For a full backup or restore, stop the service and copy or restore the entire volume while preserving ownership. Protect the backup as you would credentials. Configuration exports contain project and task definitions. Imports create fresh IDs and pause the imported projects so you can review their schedules before starting them. Skills, workspaces, run history, and authentication are part of the volume backup.
 
-## Connect a remote MCP client or authorize a REST API client
+## Connect a local assistant
 
-Google sign-in is optional. To enable it, configure these settings on the same runner
-service used by the REST API (in the private Compose `.env` file or in your deployment
-settings):
+Add `https://runner.example.com/mcp` to any Streamable HTTP MCP client that can
+send a bearer token. Use `http://127.0.0.1:3000/mcp` through an SSH tunnel.
+For example, with Codex CLI:
 
-| Setting | Example or source |
-| --- | --- |
-| `RUNNER_PUBLIC_URL` | `https://runner.example.com` |
-| `RUNNER_OWNER_EMAIL` | The exact Gmail or Google Workspace address authorized to own this installation |
-| `RUNNER_GOOGLE_CLIENT_ID` | The client ID of a Google OAuth **Web application** |
-| `RUNNER_GOOGLE_CLIENT_SECRET` | The Web application secret, stored privately on the server |
+```sh
+export CODEX_RUNNER_TOKEN="$(cat ~/codex/codex_runner_token)"
+codex mcp add codex-runner --url https://runner.example.com/mcp \
+  --bearer-token-env-var CODEX_RUNNER_TOKEN
+codex
+```
 
-Configure the Google OAuth consent screen and register the exact authorized redirect URI
-`https://runner.example.com/oauth/google/callback`. If Google Cloud limits the OAuth app
-to test users, add the owner address there. Serve the runner behind HTTPS and forward
-the public Host header. Preserve the `/.well-known`, `/oauth`, `/mcp`, `/v1`,
-`/authorize`, `/register`, `/token`, and `/revoke` paths. Keep OAuth callback and sign-in
-query strings out of proxy access logs. Apply your normal public endpoint request limits,
-including on dynamic client registration.
-
-Enter `https://runner.example.com/mcp` in an MCP client that supports Streamable HTTP
-and OAuth Dynamic Client Registration. The client opens a browser. Sign in with the
-configured Google account and check the client name and return host before authorizing it.
-The runner remembers the Google account's subject ID on first approval. Google only
-provides identity information. Inbox access and the Codex CLI login required for live jobs
-are separate.
-
-REST API clients can use the same browser flow. Discover the authorization server through
-`GET /.well-known/oauth-protected-resource/v1`. Register the client at `POST /register`
-with its exact redirect URI, `scope: "api"`, and the `authorization_code` and
-`refresh_token` grant types. A native public client uses
-`token_endpoint_auth_method: "none"`. Request `scope=api` and
-`resource=https://runner.example.com/v1` using Authorization Code with S256 PKCE,
-then send the resulting access token as an Authorization bearer token. A grant authorizes
-one resource. The `mcp` scope is for MCP tools and `api` is for the management API.
-Access tokens last up to one hour, and refresh tokens rotate within a 30-day grant.
-
-Keep the original operator bearer token for scripts and authorization administration.
-Use it with `GET /v1/oauth/grants` and `DELETE /v1/oauth/grants/{id}` to list and disconnect
-clients. OAuth clients can also use the standard revocation endpoint at `POST /revoke`.
-
-Compatibility to verify includes Codex, Claude, Cursor, and other remote clients against
-a live Google deployment. Clients that require Client ID Metadata Documents, a custom
-callback scheme, or a local stdio server may need additional support.
+The MCP configuration stores the environment variable name. Start Codex from
+an environment where that variable is set. The same token works with the REST
+API. Browser-only MCP clients that require OAuth can use the optional Google
+setup. [Optional Google sign-in](docs/google-oauth.md)
 
 ## Enable live Codex execution
 

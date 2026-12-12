@@ -24,6 +24,8 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
+from .operator_token import operator_token_matches
+from .operator_token import token_digest as digest
 from .store import Store
 
 ACCESS_AGE = 3600
@@ -32,10 +34,6 @@ LOGIN_AGE = 600
 COOKIE = "__Host-runner-oauth"
 GOOGLE_AUTHORIZE = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN = "https://oauth2.googleapis.com/token"
-
-
-def digest(value: str) -> str:
-    return hashlib.sha256(value.encode()).hexdigest()
 
 
 class GoogleLogin(BaseModel):
@@ -288,6 +286,13 @@ class RunnerOAuth:
         return self.load_credential("refresh", refresh_token, RefreshToken)
 
     async def load_access_token(self, token):
+        if operator_token_matches(token, self.settings.token_sha256):
+            return AccessToken(
+                token=digest(token),
+                client_id="operator",
+                scopes=["mcp"],
+                resource=self.mcp_resource,
+            )
         return self.load_credential("access", token, AccessToken)
 
     def issue(self, db, source, scopes, grant_id, refresh_expiry):

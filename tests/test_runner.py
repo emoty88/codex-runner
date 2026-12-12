@@ -195,3 +195,27 @@ def test_scheduler_serializes_workspaces_but_runs_independent_projects(tmp_path)
     assert store.schedule_and_claim(3) == []
     store.finish(active, "succeeded", "Done", None)
     assert [row["id"] for row in store.schedule_and_claim(3)] == [waiting]
+
+
+def test_same_operator_token_controls_api_and_mcp_without_google(client):
+    mcp_request = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    headers = {"Accept": "application/json, text/event-stream"}
+    assert client.get("/v1/projects").status_code == 200
+    assert (
+        client.get("/v1/projects", headers={"Authorization": "Bearer invalid"}).status_code == 401
+    )
+    response = client.post("/mcp", headers=headers, json=mcp_request)
+    assert response.status_code == 200, response.text
+    assert "execute_prompt" in {tool["name"] for tool in response.json()["result"]["tools"]}
+    rejected = client.post(
+        "/mcp", headers=headers | {"Authorization": "Bearer invalid"}, json=mcp_request
+    )
+    assert rejected.status_code == 401
+    assert rejected.headers["www-authenticate"] == "Bearer"
+    assert (
+        client.post(
+            "/mcp", headers=headers | {"Origin": "https://untrusted.example"}, json=mcp_request
+        ).status_code
+        == 403
+    )
+    assert client.get("/.well-known/oauth-protected-resource/mcp").status_code == 404
