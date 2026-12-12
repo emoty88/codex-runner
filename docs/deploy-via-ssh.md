@@ -2,7 +2,7 @@
 
 Codex Runner uses the same operator bearer token for the REST API and MCP. You
 can use an SSH tunnel for private access or an HTTPS reverse proxy for a public
-address. Google sign-in is an optional deployment mode. [Google OAuth](google-oauth.md)
+address.
 
 ## 1. Generate the token on your computer
 
@@ -87,8 +87,7 @@ service domain and route to container port 3000. Verify
 bearer token. Use `https://runner.example.com/v1` and
 `https://runner.example.com/mcp` as the client URLs.
 
-Send `Authorization: Bearer <token>` on requests. In token-only mode, use a
-native MCP client that supports bearer headers without a browser Origin.
+Send `Authorization: Bearer <token>` on requests. Use a native MCP client that supports bearer headers without a browser Origin.
 The token grants full management access. If it is lost or exposed, generate
 a replacement at a new local path, update `RUNNER_TOKEN_SHA256` on the server,
 restart the Compose service with `docker compose up -d`, and update clients.

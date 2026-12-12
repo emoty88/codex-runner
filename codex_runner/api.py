@@ -1,28 +1,22 @@
 import asyncio
 import fcntl
 import os
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import asynccontextmanager
 from typing import Annotated
-from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from mcp.server.auth.routes import build_resource_metadata_url, create_protected_resource_routes
-from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
-from pydantic import AnyHttpUrl
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from .execution import Runner
 from .models import Configuration, ExecutionOptions, Project, Settings, Skill, Slug, Task
-from .oauth import RunnerOAuth
 from .operator_token import operator_token_matches
 from .skills import Skills
 from .store import Conflict, Missing, Store
-from .web_auth import mount_login
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -33,41 +27,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     skills = Skills(root / "skills")
     runner = Runner(settings, store, skills)
 
-    oauth = RunnerOAuth(settings, store) if settings.public_url else None
-    if oauth is None:
-        mcp = FastMCP(
-            "Codex Runner",
-            instructions="Manage the owner's projects, tasks, and executions.",
-            streamable_http_path="/mcp",
-            stateless_http=True,
-            json_response=True,
-            transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
-        )
-    else:
-        mcp = FastMCP(
-            "Codex Runner",
-            instructions="Manage the owner's projects, tasks, and executions.",
-            auth_server_provider=oauth,
-            auth=AuthSettings(
-                issuer_url=oauth.issuer,
-                resource_server_url=oauth.mcp_resource,
-                validate_token_resource=True,
-                required_scopes=["mcp"],
-                client_registration_options=ClientRegistrationOptions(
-                    enabled=True,
-                    valid_scopes=["mcp", "api"],
-                    default_scopes=["mcp"],
-                ),
-                revocation_options=RevocationOptions(enabled=True),
-            ),
-            streamable_http_path="/mcp",
-            stateless_http=True,
-            json_response=True,
-            transport_security=TransportSecuritySettings(
-                allowed_hosts=[urlsplit(oauth.issuer).netloc],
-                allowed_origins=[oauth.issuer],
-            ),
-        )
+    mcp = FastMCP(
+        "Codex Runner",
+        instructions="Manage the owner's projects, tasks, and executions.",
+        streamable_http_path="/mcp",
+        stateless_http=True,
+        json_response=True,
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
 
     @asynccontextmanager
     async def lifespan(app):
@@ -79,10 +46,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             except BlockingIOError as error:
                 raise RuntimeError("Another runner is using this data directory") from error
             store.initialize()
-            async with AsyncExitStack() as stack:
-                if oauth is not None:
-                    oauth.initialize()
-                await stack.enter_async_context(mcp.session_manager.run())
+            async with mcp.session_manager.run():
                 worker = asyncio.create_task(runner.loop())
                 app.state.worker = worker
                 try:
@@ -110,21 +74,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def authenticate(
         credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
     ):
-        if is_operator(credentials):
-            return
-        challenge = "Bearer"
-        if oauth is not None:
-            if credentials is not None:
-                token = await oauth.load_access_token(credentials.credentials)
-                if token and token.resource == oauth.api_resource and "api" in token.scopes:
-                    return
-            metadata = build_resource_metadata_url(AnyHttpUrl(oauth.api_resource))
-            challenge = f'Bearer resource_metadata="{metadata}", scope="api"'
-        raise HTTPException(401, "Valid bearer token required", {"WWW-Authenticate": challenge})
-
-    def operator_only(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
         if not is_operator(credentials):
-            raise HTTPException(401, "Operator token required", {"WWW-Authenticate": "Bearer"})
+            raise HTTPException(401, "Valid bearer token required", {"WWW-Authenticate": "Bearer"})
 
     api = APIRouter(prefix="/v1", dependencies=[Depends(authenticate)])
 
@@ -282,29 +233,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         skills.delete(str(project_id), name)
         return Response(status_code=204)
 
-    if oauth is not None:
-
-        @api.get("/oauth/grants", dependencies=[Depends(operator_only)])
-        def list_grants():
-            return oauth.grants()
-
-        @api.delete(
-            "/oauth/grants/{grant_id}", status_code=204, dependencies=[Depends(operator_only)]
-        )
-        def revoke_grant(grant_id: str):
-            oauth.revoke_grant(grant_id)
-            return Response(status_code=204)
-
     app.include_router(api)
-    if oauth is not None:
-        mount_login(app, oauth)
-        app.router.routes.extend(
-            create_protected_resource_routes(
-                resource_url=AnyHttpUrl(oauth.api_resource),
-                authorization_servers=[AnyHttpUrl(oauth.issuer)],
-                scopes_supported=["api"],
-            )
-        )
 
     async def authenticate_mcp(request: Request, call_next):
         # The shared-token client authenticates with an explicit header.
@@ -349,7 +278,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return store.executions(str(project_id) if project_id else None, limit, offset)
 
     mcp_app = mcp.streamable_http_app()
-    if oauth is None:
-        mcp_app.add_middleware(BaseHTTPMiddleware, dispatch=authenticate_mcp)
+    mcp_app.add_middleware(BaseHTTPMiddleware, dispatch=authenticate_mcp)
     app.mount("/", mcp_app)
     return app

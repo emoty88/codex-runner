@@ -93,8 +93,7 @@ codex
 
 The MCP configuration stores the environment variable name. Start Codex from
 an environment where that variable is set. The same token works with the REST
-API. Browser-only MCP clients that require OAuth can use the optional Google
-setup. [Optional Google sign-in](docs/google-oauth.md)
+API. Use an MCP client that supports a bearer token in the Authorization header.
 
 ## Enable live Codex execution
 

@@ -63,9 +63,13 @@ class Store:
                 for statement in SCHEMA.split(";"):
                     if statement.strip():
                         db.execute(statement)
-                db.execute("PRAGMA user_version = 1")
-            elif version != 1:
+            elif version not in (1, 2):
                 raise RuntimeError(f"Unsupported database version {version}")
+            if version == 1:
+                db.execute("PRAGMA secure_delete = ON")
+                db.execute("DROP TABLE IF EXISTS oauth_records")
+            if version < 2:
+                db.execute("PRAGMA user_version = 2")
             db.execute(
                 """UPDATE executions SET status = 'interrupted', finished_at = ?,
                    error = 'Runner stopped during execution' WHERE status = 'running'""",

@@ -197,7 +197,7 @@ def test_scheduler_serializes_workspaces_but_runs_independent_projects(tmp_path)
     assert [row["id"] for row in store.schedule_and_claim(3)] == [waiting]
 
 
-def test_same_operator_token_controls_api_and_mcp_without_google(client):
+def test_same_operator_token_controls_api_and_mcp(client):
     mcp_request = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
     headers = {"Accept": "application/json, text/event-stream"}
     assert client.get("/v1/projects").status_code == 200
@@ -219,3 +219,25 @@ def test_same_operator_token_controls_api_and_mcp_without_google(client):
         == 403
     )
     assert client.get("/.well-known/oauth-protected-resource/mcp").status_code == 404
+
+
+def test_upgrade_removes_legacy_sign_in_records_and_preserves_projects(tmp_path):
+    store = Store(tmp_path / "runner.sqlite3")
+    store.initialize()
+    project = store.save_project(Project(name="Existing project"))
+    with store.connection(write=True) as db:
+        db.execute("PRAGMA user_version = 1")
+        db.execute("CREATE TABLE oauth_records (payload TEXT NOT NULL)")
+        db.execute("INSERT INTO oauth_records VALUES ('old grant')")
+
+    with TestClient(create_app(settings(tmp_path)), headers=HEADERS) as client:
+        assert client.get("/v1/projects").json() == [project]
+        assert client.get("/oauth/login").status_code == 404
+        assert client.get("/v1/oauth/grants").status_code == 404
+
+    with store.connection() as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert (
+            db.execute("SELECT name FROM sqlite_schema WHERE name = 'oauth_records'").fetchone()
+            is None
+        )

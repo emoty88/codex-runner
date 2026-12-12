@@ -6,11 +6,9 @@ from zoneinfo import ZoneInfo
 
 from apscheduler.triggers.cron import CronTrigger
 from pydantic import (
-    AnyHttpUrl,
     BaseModel,
     ConfigDict,
     Field,
-    SecretStr,
     StringConstraints,
     model_validator,
 )
@@ -36,44 +34,6 @@ class Settings(BaseSettings):
     codex_home: Path | None = None
     allowed_mcp_servers: set[Slug] = Field(default_factory=set)
     mcp_env_vars: dict[Slug, set[McpEnv]] = Field(default_factory=dict)
-
-    public_url: AnyHttpUrl | None = None
-    owner_email: str | None = None
-    google_client_id: str | None = None
-    google_client_secret: SecretStr | None = None
-
-    @model_validator(mode="after")
-    def oauth_configuration(self):
-        values = (
-            self.public_url,
-            self.owner_email,
-            self.google_client_id,
-            self.google_client_secret,
-        )
-        if not any(values):
-            return self
-        if not all(values) or not self.google_client_secret.get_secret_value():
-            raise ValueError(
-                "OAuth requires public_url, owner_email, google_client_id and google_client_secret"
-            )
-        url = self.public_url
-        if (
-            url.scheme != "https"
-            or url.path not in (None, "/")
-            or url.username
-            or url.password
-            or url.query is not None
-            or url.fragment is not None
-        ):
-            raise ValueError("public_url must be an HTTPS origin without a path or credentials")
-        self.owner_email = self.owner_email.strip().casefold()
-        if (
-            not self.owner_email
-            or "@" not in self.owner_email
-            or any(c.isspace() for c in self.owner_email)
-        ):
-            raise ValueError("owner_email must be a Gmail or Google Workspace address")
-        return self
 
 
 class Input(BaseModel):
