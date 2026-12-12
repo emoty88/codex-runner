@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-DEFAULT_TOKEN_PATH = "~/codex/token"
+DEFAULT_TOKEN_PATH = "~/codex/codex_runner_token"
 
 
 def token_digest(token: str) -> str:
@@ -31,7 +31,7 @@ def save_private_file(path: Path, content: str) -> None:
 
 
 def prepare_server(directory: Path) -> None:
-    token_path = directory / "secrets" / "token"
+    token_path = directory / "secrets" / "codex_runner_token"
     env_path = directory / ".env"
     if any(path.is_symlink() for path in (token_path.parent, token_path, env_path)):
         raise ValueError("Server credential paths must not be symbolic links")
@@ -48,7 +48,9 @@ def prepare_server(directory: Path) -> None:
             if line.lstrip().startswith("RUNNER_TOKEN_SHA256=")
         ]
         if not token or assignments != [expected]:
-            raise ValueError(".env does not match secrets/token. Existing files were preserved.")
+            raise ValueError(
+                ".env does not match secrets/codex_runner_token. Existing files were preserved."
+            )
         return
 
     try:
@@ -56,10 +58,12 @@ def prepare_server(directory: Path) -> None:
         save_private_file(token_path, f"{token}\n")
     except FileExistsError:
         if token_path.is_symlink() or not token_path.is_file():
-            raise ValueError("secrets/token must be a regular file") from None
+            raise ValueError("secrets/codex_runner_token must be a regular file") from None
         token = token_path.read_text().rstrip("\n")
         if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
-            raise ValueError("secrets/token does not contain a generated runner token") from None
+            raise ValueError(
+                "secrets/codex_runner_token does not contain a generated runner token"
+            ) from None
     try:
         save_private_file(env_path, f"RUNNER_TOKEN_SHA256={token_digest(token)}\n")
     except FileExistsError:
@@ -81,7 +85,7 @@ def add_token_arguments(parser: argparse.ArgumentParser) -> None:
         "--prepare",
         type=Path,
         metavar="DIRECTORY",
-        help="Prepare private secrets/token and .env files for a server installation",
+        help="Prepare private secrets/codex_runner_token and .env files for a server installation",
     )
     parser.add_argument(
         "--from-stdin",
@@ -99,7 +103,7 @@ def run_token_command(parser: argparse.ArgumentParser, args: argparse.Namespace)
         except (OSError, ValueError) as error:
             parser.exit(1, f"Could not prepare server: {error}\n")
         print(
-            "Server configuration is ready. Copy secrets/token to your computer as ~/codex/token."
+            "Server configuration is ready. Copy secrets/codex_runner_token to your computer as ~/codex/codex_runner_token."
         )
         return
     if args.from_stdin:

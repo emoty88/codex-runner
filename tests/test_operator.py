@@ -18,7 +18,7 @@ def helper(*arguments, check=False, **options):
 
 
 def test_token_file_is_private_and_preserved(tmp_path):
-    path = tmp_path / "codex" / "token"
+    path = tmp_path / "codex" / "codex_runner_token"
     saved = helper("--save", path, check=True)
     token = path.read_text().rstrip("\n")
     expected = hashlib.sha256(token.encode()).hexdigest()
@@ -31,7 +31,7 @@ def test_token_file_is_private_and_preserved(tmp_path):
 
 def test_ssh_pipeline_saves_only_valid_token_without_echo(tmp_path):
     raw = helper("--raw", check=True).stdout
-    path = tmp_path / "token"
+    path = tmp_path / "codex_runner_token"
     assert helper("--save", path, "--from-stdin", input="not a token\n").returncode == 1
     assert not path.exists()
     result = helper("--save", path, "--from-stdin", input=raw, check=True)
@@ -42,7 +42,7 @@ def test_ssh_pipeline_saves_only_valid_token_without_echo(tmp_path):
 
 def test_vps_setup_creates_matching_private_files_and_is_repeatable(tmp_path):
     setup = helper("--prepare", tmp_path, check=True)
-    token_file = tmp_path / "secrets" / "token"
+    token_file = tmp_path / "secrets" / "codex_runner_token"
     env_file = tmp_path / ".env"
     token = token_file.read_text().rstrip("\n")
     digest = hashlib.sha256(token.encode()).hexdigest()

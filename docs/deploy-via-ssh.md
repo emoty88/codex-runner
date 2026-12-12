@@ -13,14 +13,19 @@ curl -fsS http://127.0.0.1:3000/healthz
 ```
 
 The token script uses Docker's Python runtime. It saves the token to
-`secrets/token` with owner-only permissions and its SHA-256 hash to `.env`.
+`secrets/codex_runner_token` with owner-only permissions and its SHA-256 hash to `.env`.
 The running service receives the hash. If you already have a deployment, keep
 its existing `.env`, bearer token, and persistent volume, and start the updated
 service with `docker compose up --build -d`.
 
+If you already have a token file named `secrets/token`, rename it to
+`secrets/codex_runner_token` on the VPS. Rename `~/codex/token` to
+`~/codex/codex_runner_token` on your computer. Keep the same file contents and
+`.env` so the token continues to work.
+
 ## Copy the token to your computer
 
-Copy the contents of `secrets/token` on the VPS into `~/codex/token` on your
+Copy the contents of `secrets/codex_runner_token` on the VPS into `~/codex/codex_runner_token` on your
 computer. This example transfers the file over SSH and refuses to overwrite an
 existing local copy. Adjust the host and checkout path.
 
@@ -29,9 +34,9 @@ existing local copy. Adjust the host and checkout path.
   umask 077
   mkdir -p "$HOME/codex"
   set -C
-  token=$(ssh user@server 'cat ~/codex-runner/secrets/token') &&
+  token=$(ssh user@server 'cat ~/codex-runner/secrets/codex_runner_token') &&
     test -n "$token" &&
-    printf '%s\n' "$token" > "$HOME/codex/token"
+    printf '%s\n' "$token" > "$HOME/codex/codex_runner_token"
 )
 ```
 

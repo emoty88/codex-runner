@@ -14,8 +14,8 @@ docker compose up -d
 ```
 
 The script builds the image and writes two private files. The VPS token is in
-`secrets/token`. Compose reads its SHA-256 hash from `.env` and passes only that
-hash to the service. Copy `secrets/token` to `~/codex/token` on your computer.
+`secrets/codex_runner_token`. Compose reads its SHA-256 hash from `.env` and passes only that
+hash to the service. Copy `secrets/codex_runner_token` to `~/codex/codex_runner_token` on your computer.
 The same token authenticates both REST and MCP. [Installation and secure token transfer](docs/deploy-via-ssh.md)
 
 The service binds to `127.0.0.1:3000`. For remote access, use an SSH tunnel or an
@@ -26,7 +26,7 @@ HTTPS reverse proxy. `GET /healthz` reports service health without a token.
 With the service reachable on your local port 3000, load the copied token.
 
 ```sh
-export RUNNER_TOKEN="$(cat ~/codex/token)"
+export RUNNER_TOKEN="$(cat ~/codex/codex_runner_token)"
 ```
 
 ```sh
