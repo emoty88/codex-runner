@@ -24,7 +24,19 @@ REST uses `/v1` and MCP uses `/mcp`. Both accept the same `Authorization: Bearer
 
 ## Run tasks
 
-Try the `simulated` provider without credentials. For live tasks, enable the `codex` provider and authenticate the server's Codex CLI. [Live Codex setup](docs/deploy-via-ssh.md#enable-live-codex-execution)
+Try the `simulated` provider without credentials. For live runs, add `RUNNER_ENABLE_CODEX=true` to the server’s `.env`, then choose one authentication method.
+
+**OpenAI API key.** Add `OPENAI_API_KEY=your-api-key` to the same private `.env` file and run `docker compose up -d` to apply it.
+
+**ChatGPT subscription.** Run `docker compose up -d`, then start device sign-in on the server:
+
+```sh
+docker compose exec runner sh -c 'CODEX_HOME="$RUNNER_CODEX_HOME" codex login --device-auth'
+```
+
+Open the URL shown in your browser and enter the displayed code. This requires an eligible subscription and device sign-in enabled for your account. Sign-in persists in the runner’s data volume.
+
+Set the project’s `provider` to `codex` and try a manual run before scheduling it. [Detailed setup](docs/deploy-via-ssh.md#enable-live-codex-execution)
 
 ## Develop
 

@@ -92,11 +92,42 @@ Copy the token and connect using the same instructions above.
 
 ## Enable live Codex execution
 
-Set `RUNNER_ENABLE_CODEX=true` and select `"provider":"codex"` on a project. The Docker image includes the Codex CLI. A local install uses `codex` on the path, or the executable set by `RUNNER_CODEX_BIN`.
+Add `RUNNER_ENABLE_CODEX=true` to the server's existing private `.env` file.
+Choose one of these sign-in methods.
 
-- For API key access, supply `OPENAI_API_KEY` securely to the service.
-- For an eligible ChatGPT subscription, use the official `codex login` flow with the service account and the same `CODEX_HOME` the runner uses. In Compose, after starting the service, use `docker compose exec runner sh -c 'CODEX_HOME=/data/codex codex login --device-auth'`. Availability depends on your account and organization settings.
-- The runner uses `RUNNER_CODEX_HOME` or `<data directory>/codex`. Projects run in `<data directory>/workspaces/<project ID>`. Place `AGENTS.md` in that workspace for Codex’s native instruction discovery. REST-managed project instructions and requested skills are included in the execution prompt. A project skill with the same name takes precedence over a shared skill.
+### OpenAI API key
+
+Add `OPENAI_API_KEY=your-api-key` to that file. Use an API key from an OpenAI
+Platform project with API billing enabled. Apply the change with
+`docker compose up -d`. For standalone Docker, recreate the container with the
+same volume and `--env-file .env` to apply the new settings.
+
+### ChatGPT subscription
+
+Use a ChatGPT account with Codex access. Leave `OPENAI_API_KEY` unset when using
+subscription sign-in. Run `docker compose up -d` and then:
+
+```sh
+docker compose exec runner sh -c 'CODEX_HOME="$RUNNER_CODEX_HOME" codex login --device-auth'
+```
+
+Open the URL and enter the code in your browser. If device sign-in is disabled,
+enable it under **ChatGPT Settings → Security** if your account or workspace
+allows it. To check sign-in:
+
+```sh
+docker compose exec runner sh -c 'CODEX_HOME="$RUNNER_CODEX_HOME" codex login status'
+```
+
+For standalone Docker, use `docker exec -it codex-runner` instead of
+`docker compose exec runner` in those commands. Sign-in state persists in the
+`/data` volume.
+
+After either method, set the project's `provider` to `codex` and verify a manual
+execution before using a schedule. Projects run in
+`<data directory>/workspaces/<project ID>`. Put `AGENTS.md` there for Codex's
+native instruction discovery. The runner also includes REST-managed project
+instructions and selected skills in the prompt.
 
 For MCP, configure trusted servers in the runner’s Codex `config.toml`, set `RUNNER_ALLOWED_MCP_SERVERS` to a JSON array of approved names, and select the names in a project’s `mcp_servers`. Use the server’s native environment-based credential references and configure `RUNNER_MCP_ENV_VARS`, for example `{"reports":["MCP_REPORTS_TOKEN"]}`. The service forwards these variables only to executions selecting the named server. For Compose, pass the mapping and operator-provisioned credentials through your deployment’s environment configuration.
 
