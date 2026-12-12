@@ -8,8 +8,9 @@ import re
 import secrets
 import sys
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
-DEFAULT_TOKEN_PATH = "~/codex/codex_runner_token"
+DEFAULT_TOKEN_PATH = "~/codex/token"
 
 
 def token_digest(token: str) -> str:
@@ -20,16 +21,50 @@ def operator_token_matches(token: str, expected_digest: str) -> bool:
     return hmac.compare_digest(token_digest(token), expected_digest)
 
 
-def save_token(path: Path, token: str) -> None:
+def save_private_file(path: Path, content: str) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    # Exclusive creation preserves existing tokens and refuses symlink destinations.
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    # Publish a completed file atomically and refuse existing destinations.
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent) as handle:
+        handle.write(content)
+        handle.flush()
+        os.link(handle.name, path)
+
+
+def prepare_server(directory: Path) -> None:
+    token_path = directory / "secrets" / "token"
+    env_path = directory / ".env"
+    if any(path.is_symlink() for path in (token_path.parent, token_path, env_path)):
+        raise ValueError("Server credential paths must not be symbolic links")
+    if env_path.exists():
+        if not token_path.is_file():
+            raise ValueError(
+                ".env already exists. Keep your existing server token and configuration."
+            )
+        token = token_path.read_text().rstrip("\n")
+        expected = f"RUNNER_TOKEN_SHA256={token_digest(token)}"
+        assignments = [
+            line
+            for line in env_path.read_text().splitlines()
+            if line.lstrip().startswith("RUNNER_TOKEN_SHA256=")
+        ]
+        if not token or assignments != [expected]:
+            raise ValueError(".env does not match secrets/token. Existing files were preserved.")
+        return
+
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(f"{token}\n")
-    except OSError:
-        path.unlink(missing_ok=True)
-        raise
+        token = secrets.token_urlsafe(32)
+        save_private_file(token_path, f"{token}\n")
+    except FileExistsError:
+        if token_path.is_symlink() or not token_path.is_file():
+            raise ValueError("secrets/token must be a regular file") from None
+        token = token_path.read_text().rstrip("\n")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+            raise ValueError("secrets/token does not contain a generated runner token") from None
+    try:
+        save_private_file(env_path, f"RUNNER_TOKEN_SHA256={token_digest(token)}\n")
+    except FileExistsError:
+        # Another invocation may have saved the same configuration first.
+        prepare_server(directory)
 
 
 def add_token_arguments(parser: argparse.ArgumentParser) -> None:
@@ -42,6 +77,12 @@ def add_token_arguments(parser: argparse.ArgumentParser) -> None:
         help=f"Save privately without printing the token (default path: {DEFAULT_TOKEN_PATH})",
     )
     output.add_argument("--raw", action="store_true", help="Write just the token to stdout")
+    output.add_argument(
+        "--prepare",
+        type=Path,
+        metavar="DIRECTORY",
+        help="Prepare private secrets/token and .env files for a server installation",
+    )
     parser.add_argument(
         "--from-stdin",
         action="store_true",
@@ -52,6 +93,15 @@ def add_token_arguments(parser: argparse.ArgumentParser) -> None:
 def run_token_command(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     if args.from_stdin and args.save is None:
         parser.error("--from-stdin requires --save")
+    if args.prepare is not None:
+        try:
+            prepare_server(args.prepare)
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"Could not prepare server: {error}\n")
+        print(
+            "Server configuration is ready. Copy secrets/token to your computer as ~/codex/token."
+        )
+        return
     if args.from_stdin:
         token = sys.stdin.read(46).removesuffix("\n")
         if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
@@ -64,7 +114,7 @@ def run_token_command(parser: argparse.ArgumentParser, args: argparse.Namespace)
     if args.save is not None:
         path = Path(args.save).expanduser()
         try:
-            save_token(path, token)
+            save_private_file(path, f"{token}\n")
         except FileExistsError:
             parser.exit(1, f"Token file already exists: {path}\n")
         except OSError as error:
@@ -79,7 +129,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     add_token_arguments(parser)
     args = parser.parse_args()
-    if args.save is None and not args.raw:
+    if args.save is None and not args.raw and args.prepare is None:
         args.save = DEFAULT_TOKEN_PATH
     run_token_command(parser, args)
 

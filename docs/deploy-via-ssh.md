@@ -1,77 +1,56 @@
-# Deploy Codex Runner via SSH
+# Install Codex Runner on a VPS
 
-Codex Runner uses the same operator bearer token for the REST API and MCP. You
-can use an SSH tunnel for private access or an HTTPS reverse proxy for a public
-address.
+## Docker Compose
 
-## 1. Generate the token on your computer
-
-From the repository on your computer, run:
-
-```sh
-python3 codex_runner/operator_token.py --save
-```
-
-The standalone script uses Python's standard library. It saves the token at
-`~/codex/codex_runner_token` with mode `0600` and prints only the
-`RUNNER_TOKEN_SHA256=...` assignment. Put that assignment in the server's
-`.env`. Keep the token file on your computer and out of Git, chat, and logs.
-For a second server, pass a separate filename with `--save PATH`.
-
-If the checkout is already on the server and you prefer to generate the token
-there, pipe stdout over SSH directly into the local helper:
-
-```sh
-ssh user@server 'python3 /opt/codex-runner/codex_runner/operator_token.py --raw' \
-  | python3 codex_runner/operator_token.py --save --from-stdin
-```
-
-Adjust the SSH target and remote checkout path. Avoid running the remote
-`--raw` command on its own. The pipeline saves the token locally without
-displaying it. The local-only method above keeps the token off the remote
-host during generation.
-
-## 2. Install on the server
-
-SSH into the intended host using your configured SSH identity. Verify
-`docker version` and `docker compose version`. For a fresh installation:
+On the VPS, install Docker and the Compose plugin, then run:
 
 ```sh
 git clone https://github.com/emoty88/codex-runner.git
 cd codex-runner
-umask 077
-touch .env
-```
-
-Add the `RUNNER_TOKEN_SHA256=...` assignment to `.env`, and then run:
-
-```sh
-docker compose config --quiet
-docker compose up --build -d
+./scripts/generate-token.sh
+docker compose up -d
 curl -fsS http://127.0.0.1:3000/healthz
 ```
 
-For an upgrade, reuse the existing checkout, `.env`, token, and persistent
-volume. Verify local changes before updating the checkout. Set `RUNNER_PORT`
-if the default host port is in use. Live Codex jobs require a separate Codex
-login or API key. [Live provider setup](../README.md#enable-live-codex-execution)
+The token script uses Docker's Python runtime. It saves the token to
+`secrets/token` with owner-only permissions and its SHA-256 hash to `.env`.
+The running service receives the hash. If you already have a deployment, keep
+its existing `.env`, bearer token, and persistent volume, and start the updated
+service with `docker compose up --build -d`.
 
-## 3. Connect over SSH or HTTPS
+## Copy the token to your computer
 
-**SSH tunnel.** On your computer, leave this command running:
+Copy the contents of `secrets/token` on the VPS into `~/codex/token` on your
+computer. This example transfers the file over SSH and refuses to overwrite an
+existing local copy. Adjust the host and checkout path.
+
+```sh
+(
+  umask 077
+  mkdir -p "$HOME/codex"
+  set -C
+  token=$(ssh user@server 'cat ~/codex-runner/secrets/token') &&
+    test -n "$token" &&
+    printf '%s\n' "$token" > "$HOME/codex/token"
+)
+```
+
+Keep the token inside private files and out of Git and logs.
+
+## Connect securely
+
+For private access, run an SSH tunnel from your computer:
 
 ```sh
 ssh -N -L 127.0.0.1:3000:127.0.0.1:3000 user@server
 ```
 
-Use `http://127.0.0.1:3000/v1` for REST and
-`http://127.0.0.1:3000/mcp` for MCP. The client connects to a local port and SSH
-encrypts traffic to the remote host.
+The REST API is at `http://127.0.0.1:3000/v1` and MCP is at
+`http://127.0.0.1:3000/mcp`. Both use `Authorization: Bearer <token>`.
 
-**HTTPS.** Point a DNS record such as `runner.example.com` at the server and
-use your existing HTTPS reverse proxy or install Caddy on the host. Keep
-Compose's port bound to loopback. For Caddy running directly on the server,
-add this site block to the existing Caddyfile:
+For public access, configure an HTTPS reverse proxy. For Caddy running on the
+VPS, point your DNS record at the VPS, allow ports 80 and 443, and add a site
+block like this to the Caddyfile:
 
 ```caddyfile
 runner.example.com {
@@ -79,24 +58,29 @@ runner.example.com {
 }
 ```
 
-Substitute your hostname and Compose port. With DNS and public ports 80 and 443
-reachable, Caddy can obtain and renew the certificate automatically. Validate
-the Caddyfile and reload the service. For Coolify, configure HTTPS on the
-service domain and route to container port 3000. Verify
-`https://runner.example.com/healthz` from your computer before sending the
-bearer token. Use `https://runner.example.com/v1` and
-`https://runner.example.com/mcp` as the client URLs.
+Keep port 3000 bound to loopback. Verify `https://runner.example.com/healthz`
+before sending a token over HTTPS. If you change `RUNNER_PORT`, use that host
+port in your tunnel or proxy.
 
-Send `Authorization: Bearer <token>` on requests. Use a native MCP client that supports bearer headers without a browser Origin.
-The token grants full management access. If it is lost or exposed, generate
-a replacement at a new local path, update `RUNNER_TOKEN_SHA256` on the server,
-restart the Compose service with `docker compose up -d`, and update clients.
-Changing the hash invalidates the previous token.
+## Standalone Docker
 
-## 4. Verify the deployment
+Build the image and generate the same files with a one-off container from the
+repository directory:
 
-Check that `/healthz` succeeds and that requests without a token to
-`/v1/projects` and `/mcp` receive 401. Use the token file from your computer to
-verify an authenticated project listing and MCP tool listing. Run a simulated
-test job if the operator wants execution verified. Report the server,
-revision, URLs, and test results without including token values.
+```sh
+docker build -t codex-runner .
+docker run --rm --network none --user "$(id -u):$(id -g)" \
+  --mount "type=bind,src=$PWD,dst=/setup" \
+  codex-runner python -m codex_runner token --prepare /setup
+```
+
+Start the runner with a persistent volume and a loopback-only port:
+
+```sh
+docker run -d --name codex-runner --init --restart unless-stopped \
+  --env-file .env --mount type=volume,src=codex-runner-data,dst=/data \
+  --publish 127.0.0.1:3000:3000 --cap-drop ALL \
+  --security-opt no-new-privileges:true codex-runner
+```
+
+Copy the token and connect using the same instructions above.

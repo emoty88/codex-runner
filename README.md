@@ -2,31 +2,31 @@
 
 Codex Runner is a self-hosted REST API for scheduling and running Codex tasks. One service manages projects, automation schedules, queued executions, and results. It stores state in SQLite and uses separate filesystem workspaces for projects. The simulated provider lets you try the complete workflow without an OpenAI credential.
 
-## Run locally
+## Install on a VPS
 
-Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
-
-```sh
-uv sync --locked
-python3 codex_runner/operator_token.py --save
-```
-
-The command writes the token to `~/codex/codex_runner_token` with mode `0600`
-and prints the hash assignment. Set `RUNNER_TOKEN_SHA256` in the server
-environment, then run:
+Install Docker with the Compose plugin, then run these commands on the server:
 
 ```sh
-uv run python -m codex_runner serve
+git clone https://github.com/emoty88/codex-runner.git
+cd codex-runner
+./scripts/generate-token.sh
+docker compose up -d
 ```
 
-The service listens on `127.0.0.1:3000`. For remote management, use an SSH tunnel or a trusted HTTPS reverse proxy. The unauthenticated `GET /healthz` returns only service health. All `/v1` endpoints require the bearer token.
+The script builds the image and writes two private files. The VPS token is in
+`secrets/token`. Compose reads its SHA-256 hash from `.env` and passes only that
+hash to the service. Copy `secrets/token` to `~/codex/token` on your computer.
+The same token authenticates both REST and MCP. [Installation and secure token transfer](docs/deploy-via-ssh.md)
+
+The service binds to `127.0.0.1:3000`. For remote access, use an SSH tunnel or an
+HTTPS reverse proxy. `GET /healthz` reports service health without a token.
 
 ## Try a run
 
-Load the token in your client shell.
+With the service reachable on your local port 3000, load the copied token.
 
 ```sh
-export RUNNER_TOKEN="$(cat ~/codex/codex_runner_token)"
+export RUNNER_TOKEN="$(cat ~/codex/token)"
 ```
 
 ```sh
@@ -68,32 +68,21 @@ A task accepts a Markdown `prompt`, `project_id`, `name`, and optional `timeout_
 
 `PUT` replaces the full definition. Set `enabled: false` to stop a task’s schedule while retaining the ability to run it manually. Set `paused: true` on a project to stop dispatching its schedules and queued runs. Running work continues until completion or explicit cancellation. The scheduler coalesces missed occurrences and keeps at most one scheduled run per task waiting in the queue. Queued work survives a restart. Work already running at shutdown is marked interrupted because replaying it could repeat external actions. Independent projects can run concurrently up to `RUNNER_CONCURRENCY` (default 2). A project runs one execution at a time.
 
-## Docker and Coolify
+## Storage and deployment
 
-Open the repo in Copilot and say “Deploy Codex Runner via SSH to
-`user@server`.” The runbook covers one shared token, manual installation, and
-connecting over SSH or HTTPS. [Deploy via SSH](docs/deploy-via-ssh.md)
+The persistent volume contains the SQLite database, project workspaces, skills,
+and Codex authentication state. To back up or restore, stop the service and
+copy or restore the entire volume while preserving ownership. Protect the
+backup as you would credentials. Configuration exports contain project and task
+definitions. Imports create fresh IDs and pause imported projects for review.
 
-Put the generated hash in a private Compose `.env` file as `RUNNER_TOKEN_SHA256`, then run `docker compose up --build -d`. The published port is bound to loopback. For Coolify, use the Dockerfile or Compose build, set the same variables in the dashboard, and route HTTPS to container port 3000. Mount a persistent volume at `/data`, writable by UID 10001. Use one replica for each data directory.
+For deployments without Compose, build and run the same Dockerfile. Coolify can
+route HTTPS to container port 3000. Mount a persistent volume at `/data`,
+writable by UID 10001, and run one replica per data directory.
+[Standalone Docker instructions](docs/deploy-via-ssh.md#standalone-docker)
 
-The persistent volume contains the SQLite database, project workspaces, skills, and Codex authentication state. For a full backup or restore, stop the service and copy or restore the entire volume while preserving ownership. Protect the backup as you would credentials. Configuration exports contain project and task definitions. Imports create fresh IDs and pause the imported projects so you can review their schedules before starting them. Skills, workspaces, run history, and authentication are part of the volume backup.
-
-## Connect a local assistant
-
-Add `https://runner.example.com/mcp` to any Streamable HTTP MCP client that can
-send a bearer token. Use `http://127.0.0.1:3000/mcp` through an SSH tunnel.
-For example, with Codex CLI:
-
-```sh
-export CODEX_RUNNER_TOKEN="$(cat ~/codex/codex_runner_token)"
-codex mcp add codex-runner --url https://runner.example.com/mcp \
-  --bearer-token-env-var CODEX_RUNNER_TOKEN
-codex
-```
-
-The MCP configuration stores the environment variable name. Start Codex from
-an environment where that variable is set. The same token works with the REST
-API. Use an MCP client that supports a bearer token in the Authorization header.
+The REST API is available under `/v1`. The Streamable HTTP MCP endpoint is
+`/mcp`. Both use `Authorization: Bearer <token>`.
 
 ## Enable live Codex execution
 
